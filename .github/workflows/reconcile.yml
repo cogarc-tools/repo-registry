@@ -1,12 +1,18 @@
 name: Reconcile approved repository declarations
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
+    paths: ['projects/**']
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Previously merged and authorized PR to revalidate
+        type: number
+        required: true
 permissions: {}
 jobs:
   authorize:
-    if: github.repository == 'cogarc-tools/repo-registry' && github.event.pull_request.merged == true
+    if: github.repository == 'cogarc-tools/repo-registry' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       pull-requests: read

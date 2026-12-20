@@ -29,13 +29,35 @@ class AuthorizationTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.merge_identity(dict(PR, merged_by={"login": "owner", "id": 18}), 8, ORG)
 
-    def test_event_is_canonical_closed_merge(self):
-        self.assertEqual(gate.event_identity("pull_request_target", gate.SOURCE, EVENT), 8)
-        for event in ("pull_request", "workflow_dispatch", "push"):
-            with self.subTest(event=event), self.assertRaises(gate.GateError):
-                gate.event_identity(event, gate.SOURCE, EVENT)
+    def test_exact_merge_and_direct_push(self):
+        event = {"ref": "refs/heads/main", "after": SHA, "deleted": False}
+        values = {f"commits/{SHA}/pulls?per_page=100": [{"number": 8}], "pulls/8": PR}
+        self.assertEqual(gate.resolve_pull_request("push", gate.SOURCE, event["ref"], event, values.__getitem__),
+                         (8, PR, SHA))
+        values["pulls/8"] = dict(PR, merge_commit_sha=PARENT)
+        self.assertEqual(gate.resolve_pull_request("push", gate.SOURCE, event["ref"], event, values.__getitem__),
+                         (None, None, SHA))
+        for event_name, repo, ref in (
+            ("pull_request_target", gate.SOURCE, event["ref"]),
+            ("push", "fork/registry", event["ref"]),
+            ("push", gate.SOURCE, "refs/heads/feature"),
+        ):
+            with self.subTest(event_name=event_name, repo=repo, ref=ref), self.assertRaises(gate.GateError):
+                gate.resolve_pull_request(event_name, repo, ref, event, values.__getitem__)
+
+    def test_manual_retry_gets_server_side_pr_and_revalidates_real_merge(self):
+        raw = {"inputs": {"pull_request_number": "8"}}
+        number, pr, expected = gate.resolve_pull_request(
+            "workflow_dispatch", gate.SOURCE, "refs/heads/main", raw, {"pulls/8": PR}.__getitem__)
+        self.assertEqual((number, expected), (8, None))
+        self.assertEqual(gate.merge_identity(pr, number, ORG), SHA)
         with self.assertRaises(gate.GateError):
-            gate.event_identity("pull_request_target", "fork/registry", EVENT)
+            gate.merge_identity(dict(pr, merged=False), number, ORG)
+        with self.assertRaises(gate.GateError):
+            gate.merge_identity(dict(pr, merged_by={"login": "wrong", "id": 5}), number, ORG)
+        with self.assertRaises(gate.GateError):
+            gate.resolve_pull_request("workflow_dispatch", gate.SOURCE, "refs/heads/main",
+                                      {"inputs": {"pull_request_number": "8/else"}}, lambda _: PR)
 
     def test_only_new_names_within_changed_yaml(self):
         responses = {("rev-list", "--first-parent", "HEAD"): SHA,
@@ -78,8 +100,9 @@ class AuthorizationTests(unittest.TestCase):
         files = Path(script.parent.parent, ".github/workflows")
         reconcile = (files / "reconcile.yml").read_text()
         self.assertEqual(reconcile.count("secrets.COGARC_TOOLS_ACTIONS_SECRET"), 1)
-        self.assertIn("pull_request_target:", reconcile)
-        self.assertNotIn("workflow_dispatch", reconcile)
+        self.assertNotIn("pull_request_target:", reconcile)
+        self.assertIn("workflow_dispatch", reconcile)
+        self.assertIn("push:", reconcile)
         self.assertEqual(reconcile.count("ref: refs/heads/main"), 2)
         self.assertEqual(reconcile.count("persist-credentials: false"), 2)
         self.assertIn("queue: max", reconcile)
