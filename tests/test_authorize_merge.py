@@ -16,7 +16,8 @@ EVENT = {"action": "closed", "pull_request": {"number": 8, "merged": True, "base
 PR = {"number": 8, "state": "closed", "merged": True, "merge_commit_sha": SHA,
       "changed_files": 1, "base": {"ref": "main", "repo": {"full_name": gate.SOURCE}},
       "merged_by": {"login": "OWNER", "id": 17}, "user": {"login": "anyone", "id": 888}}
-FILE = {"filename": PATH, "status": "modified"}
+BLOB = "c" * 40
+FILE = {"filename": PATH, "status": "modified", "sha": BLOB}
 OLD = "spec: {repositories: [{name: inherited}]}"
 NEW = "spec: {repositories: [{name: inherited}, {name: authorized}]}"
 REG = {PATH: [SimpleNamespace(name="demo-inherited"), SimpleNamespace(name="demo-authorized")]}
@@ -41,10 +42,12 @@ class AuthorizationTests(unittest.TestCase):
                      ("rev-parse", f"{SHA}^1"): PARENT,
                      ("diff", "--name-only", "-z", "--no-renames", PARENT, SHA, "--", "projects/"): PATH+"\0"}
         for rev, content in ((SHA, NEW), ("HEAD", NEW), (PARENT, OLD)):
-            responses[("ls-tree", rev, "--", PATH)] = "100644 blob abc"
+            responses[("ls-tree", rev, "--", PATH)] = f"100644 blob {BLOB}\t{PATH}\n"
             responses[("show", f"{rev}:{PATH}")] = content
         with patch.object(gate, "git", side_effect=lambda *args: responses[args]):
             self.assertEqual(gate.authorized_scope(PR, [FILE], SHA, REG), {PATH: ["demo-authorized"]})
+            with self.assertRaises(gate.GateError):
+                gate.authorized_scope(PR, [dict(FILE, sha="d" * 40)], SHA, REG)
             responses[("show", f"HEAD:{PATH}")] = OLD
             with self.assertRaises(gate.GateError):
                 gate.authorized_scope(PR, [FILE], SHA, REG)
@@ -59,7 +62,7 @@ class AuthorizationTests(unittest.TestCase):
                 gate.project_changes(pr, files, paths)
 
     def test_removals_are_recognized_without_provisioning(self):
-        self.assertEqual(gate.project_changes(PR, [dict(FILE, status="removed")], [PATH]), {PATH: "removed"})
+        self.assertEqual(gate.project_changes(PR, [dict(FILE, status="removed")], [PATH]), {PATH: ("removed", BLOB)})
 
     def test_live_scope_defaults_to_denied(self):
         scope = {PATH: ["demo-authorized"]}

@@ -112,7 +112,10 @@ def project_changes(pr, files, patch_paths):
             continue
         if not MANIFEST.fullmatch(path) or file.get("status") not in {"added", "modified", "removed"}:
             raise GateError("Use canonical project files without renaming project prefixes")
-        entries[path] = file["status"]
+        blob = file.get("sha", "")
+        if file["status"] != "removed" and (not isinstance(blob, str) or not SHA.fullmatch(blob)):
+            raise GateError("GitHub did not identify the reviewed manifest blob")
+        entries[path] = (file["status"], blob)
     if set(entries) != set(patch_paths):
         raise GateError("PR project paths do not match the first-parent merge patch")
     return entries
@@ -126,13 +129,14 @@ def authorized_scope(pr, files, sha, registrations):
     # to the same file make a queued or rerun approval stale, by design.
     paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", parent, sha, "--", "projects/").split("\0") if p and p != "projects/.gitkeep"]
     scope = {}
-    for path, status in sorted(project_changes(pr, files, paths).items()):
+    for path, (status, reviewed_blob) in sorted(project_changes(pr, files, paths).items()):
         if status == "removed":
             continue
         for revision in (sha, "HEAD"):
             entry = git("ls-tree", revision, "--", path)
-            if not entry.startswith("100644 blob "):
-                raise GateError("Expected a plain tracked manifest at both trusted revisions")
+            expected = f"100644 blob {reviewed_blob}\t{path}"
+            if entry.rstrip("\n") != expected:
+                raise GateError("Reviewed, merged and current manifest blobs must agree")
         after = git("show", f"{sha}:{path}")
         if git("show", f"HEAD:{path}") != after:
             raise GateError("Project file changed since the authorized merge; review a fresh PR")
