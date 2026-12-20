@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Project
+metadata:
+  name: sample-project
+  description: Non-live fixture used by mocked tests
+spec:
+  repositories:
+    - name: accounts
+      description: Accounts micro-frontend
