@@ -45,15 +45,36 @@ def api(path):
         raise GateError("GitHub metadata response could not be read") from None
 
 
-def event_identity(event_name, repo_name, event):
-    pr = event.get("pull_request", {})
-    number = pr.get("number")
-    if (event_name != "pull_request_target" or repo_name != SOURCE
-            or event.get("action") != "closed" or pr.get("merged") is not True
-            or pr.get("base", {}).get("ref") != "main"
-            or type(number) is not int or number <= 0):
-        raise GateError("Expected a merged PR to main in the canonical registry")
-    return number
+def resolve_pull_request(event_name, repo_name, ref, event, lookup):
+    """A push or a retry requests validation, never grants authorization."""
+    if repo_name != SOURCE or ref != "refs/heads/main":
+        raise GateError("Expected trusted main in the canonical registry")
+    if event_name == "workflow_dispatch":
+        raw = str((event.get("inputs") or {}).get("pull_request_number", ""))
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", raw):
+            raise GateError("Enter a valid previously merged PR number")
+        number = int(raw)
+        return number, lookup(f"pulls/{number}"), None
+    if event_name != "push" or event.get("ref") != ref or event.get("deleted") is not False:
+        raise GateError("Expected an eligible push or an explicit recovery request")
+    pushed = event.get("after")
+    if not isinstance(pushed, str) or not SHA.fullmatch(pushed) or pushed == "0" * 40:
+        raise GateError("Invalid push commit")
+    candidates = lookup(f"commits/{pushed}/pulls?per_page=100")
+    if not isinstance(candidates, list) or len(candidates) >= 100:
+        raise GateError("Cannot verify the complete PR association list")
+    found = []
+    for candidate in candidates:
+        number = candidate.get("number")
+        if type(number) is not int or number < 1:
+            raise GateError("Invalid GitHub PR association")
+        pr = lookup(f"pulls/{number}")
+        if pr.get("merged") is True and pr.get("merge_commit_sha") == pushed:
+            found.append((number, pr, pushed))
+    if len(found) > 1:
+        raise GateError("More than one merged PR claims this exact commit")
+    # A direct push must never inherit authorization from a nearby PR.
+    return found[0] if found else (None, None, pushed)
 
 
 def merge_identity(pr, number, org):
@@ -172,19 +193,22 @@ def main():
 
     _, destination = sys.argv
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    number = event_identity(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REPOSITORY"], event)
-    org, registrations = registry(Path.cwd())
-    pr = api(f"pulls/{number}")
-    sha = merge_identity(pr, number, org)
-    if os.environ.get("REQUIRE_REGISTRY_PROTECTION") == "1":
+    number, pr, pushed_sha = resolve_pull_request(
+        os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REPOSITORY"],
+        os.environ["GITHUB_REF"], event, api,
+    )
+    sha, scope = None, {}
+    if pr is not None:
+        org, registrations = registry(Path.cwd())
+        sha = merge_identity(pr, number, org)
+        if pushed_sha is not None and sha != pushed_sha:
+            raise GateError("Authorized merge does not match this exact push")
+        if pr.get("changed_files") != 0:
+            scope = authorized_scope(pr, api(f"pulls/{number}/files?per_page=100"), sha, registrations)
+    if scope and os.environ.get("REQUIRE_REGISTRY_PROTECTION") == "1":
         branch = api("branches/main")
         if branch.get("protected") is not True:
             raise GateError("GitHub does not report main as protected")
-    if pr.get("changed_files") == 0:
-        scope = {}
-    else:
-        scope = authorized_scope(pr, api(f"pulls/{number}/files?per_page=100"), sha, registrations)
-    if os.environ.get("REQUIRE_REGISTRY_PROTECTION") == "1":
         restrict(scope, os.environ.get("COGARC_PROVISIONING_SCOPE", ""))
     result = {"pr": number, "merge": sha, "scope": scope}
     with Path(destination).open("x") as output:
