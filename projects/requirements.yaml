@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Project
+metadata:
+  name: requirements
+  description: Goal-to-requirements engineering framework
+spec:
+  repositories:
+    - name: engine
+      description: Portable requirements engineering framework
+      visibility: private
+    - name: registry
+      description: Requirements specifications and session registry
+      visibility: private
+    - name: engine-docs
+      description: Requirements engineering documentation
+      visibility: private
