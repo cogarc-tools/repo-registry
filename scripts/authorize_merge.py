@@ -185,6 +185,13 @@ def restrict(scope, value):
         return
     if value.startswith("pilot:") and names == [value[6:]] and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", value[6:]):
         return
+    if value.startswith("exact:"):
+        declared = value[6:].split(",")
+        if (2 <= len(declared) <= 10
+                and len(set(declared)) == len(declared)
+                and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", entry) for entry in declared)
+                and sorted(names) == sorted(declared)):
+            return
     raise GateError("Live scope is not approved for exactly this set of repository names")
 
 

@@ -96,6 +96,17 @@ class AuthorizationTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.restrict({PATH: ["demo-authorized", "demo-extra"]}, "pilot:demo-authorized")
 
+    def test_exact_scope_requires_all_and_only_approved_names(self):
+        scope = {PATH: ["demo-one", "demo-two", "demo-three"]}
+        gate.restrict(scope, "exact:demo-three,demo-one,demo-two")
+        for value in ("exact:demo-one,demo-two",
+                      "exact:demo-one,demo-two,demo-three,demo-four",
+                      "exact:demo-one,demo-one,demo-three",
+                      "exact:demo-one,demo-two, demo-three",
+                      "exact:demo-one,demo-two,demo-three,"):
+            with self.subTest(value=value), self.assertRaises(gate.GateError):
+                gate.restrict(scope, value)
+
     def test_only_reconcile_references_provisioning_secret(self):
         files = Path(script.parent.parent, ".github/workflows")
         reconcile = (files / "reconcile.yml").read_text()
