@@ -1,0 +1,9 @@
+# Enforce CODEOWNERS review and restrict merges/bypass in the GitHub ruleset
+# before enabling live provisioning. This file alone is not a protection rule.
+/.github/ @HiteshShettyK90
+/scripts/ @HiteshShettyK90
+/src/ @HiteshShettyK90
+/config/ @HiteshShettyK90
+/schemas/ @HiteshShettyK90
+/pyproject.toml @HiteshShettyK90
+/projects/ @HiteshShettyK90
