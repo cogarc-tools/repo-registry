@@ -51,6 +51,10 @@
               "name": {
                 "$ref": "#/$defs/name"
               },
+              "exactName": {
+                "type": "boolean",
+                "default": false
+              },
               "description": {
                 "$ref": "#/$defs/description"
               },

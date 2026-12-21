@@ -74,6 +74,38 @@ class AuthorizationTests(unittest.TestCase):
             with self.assertRaises(gate.GateError):
                 gate.authorized_scope(PR, [FILE], SHA, REG)
 
+    def test_prior_exact_and_prefixed_entries_are_not_inherited_as_new(self):
+        old = (
+            "spec: {repositories: [{name: prefixed}, {name: literal, exactName: true}]}"
+        )
+        new = "spec: {repositories: [{name: prefixed}, {name: literal, exactName: true}, {name: added, exactName: true}]}"
+        responses = {("rev-list", "--first-parent", "HEAD"): SHA,
+                     ("rev-parse", f"{SHA}^1"): PARENT,
+                     ("diff", "--name-only", "-z", "--no-renames", PARENT, SHA, "--", "projects/"): PATH+"\0"}
+        for rev, content in ((SHA, new), ("HEAD", new), (PARENT, old)):
+            responses[("ls-tree", rev, "--", PATH)] = f"100644 blob {BLOB}\t{PATH}\n"
+            responses[("show", f"{rev}:{PATH}")] = content
+        registrations = {PATH: [SimpleNamespace(name="demo-prefixed", exact_name=False),
+                                 SimpleNamespace(name="literal", exact_name=True),
+                                 SimpleNamespace(name="added", exact_name=True)]}
+        with patch.object(gate, "git", side_effect=lambda *args: responses[args]):
+            scope = gate.authorized_scope(PR, [FILE], SHA, registrations)
+        self.assertEqual(scope, {PATH: ["added"]})
+        self.assertTrue(gate.has_exact_names(scope, registrations))
+        self.assertFalse(gate.has_exact_names({PATH: ["demo-prefixed"]}, registrations))
+        gate.restrict(scope, "exact:added", require_exact=True)
+        for value in ("approved-changes", "pilot:added", "exact:added,literal", ""):
+            with self.subTest(value=value), self.assertRaises(gate.GateError):
+                gate.restrict(scope, value, require_exact=True)
+
+    def test_invalid_historical_resolved_names_fail_closed(self):
+        for raw in (
+            'spec: {repositories: [{name: literal, exactName: "true"}]}',
+            'spec: {repositories: [{name: name}, {name: demo-name, exactName: true}]}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(gate.GateError):
+                gate.get_prior_names(raw, "demo")
+
     def test_incomplete_paths_and_renames_block(self):
         for pr, files, paths in (
             (dict(PR, changed_files=2), [FILE], [PATH]),
@@ -106,6 +138,13 @@ class AuthorizationTests(unittest.TestCase):
                       "exact:demo-one,demo-two,demo-three,"):
             with self.subTest(value=value), self.assertRaises(gate.GateError):
                 gate.restrict(scope, value)
+
+    def test_exact_scope_supports_thirteen_but_is_still_bounded(self):
+        names = [f"demo-{count}" for count in range(13)]
+        gate.restrict({PATH: names}, "exact:" + ",".join(reversed(names)), require_exact=True)
+        extra = names + ["demo-extra"]
+        with self.assertRaises(gate.GateError):
+            gate.restrict({PATH: extra}, "exact:" + ",".join(extra), require_exact=True)
 
     def test_only_reconcile_references_provisioning_secret(self):
         files = Path(script.parent.parent, ".github/workflows")

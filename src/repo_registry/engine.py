@@ -33,7 +33,8 @@ def preview(org, entries):
         "organization": org,
         "writes": 0,
         "repositories": [
-            {**asdict(entry), "topic": entry.topic, "default_branch": "main", "initial_readme": True}
+            {**{k: v for k, v in asdict(entry).items() if k != "exact_name"},
+             "topic": entry.topic, "default_branch": "main", "initial_readme": True}
             for entry in entries
         ],
     }

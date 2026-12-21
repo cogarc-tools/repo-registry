@@ -63,6 +63,7 @@ class Registration:
     name: str
     description: str | None
     visibility: str
+    exact_name: bool = False
 
     @property
     def topic(self):
@@ -82,6 +83,18 @@ def organization(root):
             or type(actor_id) is not int or actor_id <= 0):
         raise ConfigError("invalid authorized merger")
     return Organization(name, actor, actor_id)
+
+
+def resolve_repository_name(project, item):
+    name = item["name"]
+    exact = item.get("exactName", False)
+    if (not isinstance(name, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]", name)
+            or type(exact) is not bool):
+        raise ConfigError("invalid repository name or exactName mode")
+    if exact and item.get("visibility", "private") != "private":
+        raise ConfigError("exactName is only available for private repositories")
+    return (name if exact else f"{project}-{name}"), exact
 
 
 def registry(root):
@@ -108,13 +121,13 @@ def registry(root):
             raise ConfigError(f"{rel}: metadata.name must match the file stem")
         entries = []
         for item in project["spec"]["repositories"]:
-            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]", item["name"]):
-                raise ConfigError(f"{rel}: invalid repository name")
-            name = f"{prefix}-{item['name']}"
+            name, exact = resolve_repository_name(prefix, item)
             if name in seen:
                 raise ConfigError(f"{rel}: duplicate resolved repository {name}")
             seen.add(name)
-            entries.append(Registration(rel, prefix, name, item.get("description"), item.get("visibility", "private")))
+            entries.append(Registration(
+                rel, prefix, name, item.get("description"), item.get("visibility", "private"), exact
+            ))
         declarations[rel] = tuple(entries)
     return org, declarations
 
