@@ -44,6 +44,30 @@ class ConfigCases(unittest.TestCase):
         self.assertEqual(items["second-accounts"].visibility, "public")
         self.assertEqual(items["second-accounts"].topic, "second")
 
+    def test_exact_name_is_an_opt_in_private_literal(self):
+        self.project("sample-project", self.sample + "      exactName: true\n")
+        self.project("other-project", self.sample.replace("sample-project", "other-project"))
+        _, configs = registry(self.root)
+        items = {item.name: item for item in select(configs)}
+        self.assertEqual(set(items), {"accounts", "other-project-accounts"})
+        self.assertTrue(items["accounts"].exact_name)
+        self.assertEqual((items["accounts"].topic, items["accounts"].visibility), ("sample-project", "private"))
+        self.assertFalse(items["other-project-accounts"].exact_name)
+
+    def test_exact_name_rejects_invalid_values_and_public_visibility(self):
+        for suffix in ('exactName: "true"\n', 'exactName: null\n',
+                       "exactName: true\n      visibility: public\n"):
+            with self.subTest(suffix=suffix), self.assertRaises(ConfigError):
+                self.project("sample-project", self.sample + "      " + suffix)
+                registry(self.root)
+
+    def test_exact_name_collides_with_any_resolved_name(self):
+        self.project("sample-project", self.sample)
+        other = self.sample.replace("sample-project", "another").replace("accounts", "sample-project-accounts")
+        self.project("another", other + "      exactName: true\n")
+        with self.assertRaisesRegex(ConfigError, "duplicate resolved"):
+            registry(self.root)
+
     def test_rejects_duplicate_constructed_slug(self):
         self.project("sample-project", self.sample)
         self.project("sample", self.sample.replace("sample-project", "sample").replace("accounts", "project-accounts"))

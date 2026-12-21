@@ -100,9 +100,9 @@ def git(*args):
         raise GateError("Trusted Git history could not be verified") from None
 
 
-def get_prior_names(raw):
+def get_prior_names(raw, project):
     """Historical data can narrow authorization, never grant it."""
-    from repo_registry.config import StrictLoader
+    from repo_registry.config import StrictLoader, resolve_repository_name
 
     try:
         if len(raw.encode("utf-8")) > 128_000:
@@ -111,8 +111,8 @@ def get_prior_names(raw):
         entries = data["spec"]["repositories"]
         if not isinstance(entries, list):
             raise ValueError()
-        result = {entry["name"] for entry in entries}
-        if len(result) != len(entries) or not all(isinstance(n, str) for n in result):
+        result = {resolve_repository_name(project, entry)[0] for entry in entries}
+        if len(result) != len(entries):
             raise ValueError()
         return result
     except (ValueError, TypeError, KeyError, RecursionError, yaml.YAMLError):
@@ -161,6 +161,7 @@ def authorized_scope(pr, files, sha, registrations):
         after = git("show", f"{sha}:{path}")
         if git("show", f"HEAD:{path}") != after:
             raise GateError("Project file changed since the authorized merge; review a fresh PR")
+        project = MANIFEST.fullmatch(path).group(1)
         if status == "added":
             if git("ls-tree", parent, "--", path):
                 raise GateError("Added manifest already existed before the merge")
@@ -168,31 +169,38 @@ def authorized_scope(pr, files, sha, registrations):
         else:
             if not git("ls-tree", parent, "--", path).startswith("100644 blob "):
                 raise GateError("Cannot verify previous project file")
-            before = get_prior_names(git("show", f"{parent}:{path}"))
-        project = MANIFEST.fullmatch(path).group(1)
-        inherited = {f"{project}-{name}" for name in before}
-        names = sorted(r.name for r in registrations[path] if r.name not in inherited)
+            before = get_prior_names(git("show", f"{parent}:{path}"), project)
+        names = sorted(r.name for r in registrations[path] if r.name not in before)
         if names:
             scope[path] = names
     return scope
 
 
-def restrict(scope, value):
+def restrict(scope, value, *, require_exact=False):
     names = [name for group in scope.values() for name in group]
     if not names:
         return
-    if value == "approved-changes":
+    if not require_exact and value == "approved-changes":
         return
-    if value.startswith("pilot:") and names == [value[6:]] and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", value[6:]):
+    if (not require_exact and value.startswith("pilot:") and names == [value[6:]]
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", value[6:])):
         return
     if value.startswith("exact:"):
         declared = value[6:].split(",")
-        if (2 <= len(declared) <= 10
+        if (1 <= len(declared) <= 13
                 and len(set(declared)) == len(declared)
                 and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", entry) for entry in declared)
                 and sorted(names) == sorted(declared)):
             return
     raise GateError("Live scope is not approved for exactly this set of repository names")
+
+
+def has_exact_names(scope, registrations):
+    return any(
+        row.exact_name and row.name in names
+        for path, names in scope.items()
+        for row in registrations[path]
+    )
 
 
 def main():
@@ -216,7 +224,10 @@ def main():
         branch = api("branches/main")
         if branch.get("protected") is not True:
             raise GateError("GitHub does not report main as protected")
-        restrict(scope, os.environ.get("COGARC_PROVISIONING_SCOPE", ""))
+        restrict(
+            scope, os.environ.get("COGARC_PROVISIONING_SCOPE", ""),
+            require_exact=has_exact_names(scope, registrations),
+        )
     result = {"pr": number, "merge": sha, "scope": scope}
     with Path(destination).open("x") as output:
         json.dump(result, output, sort_keys=True)
