@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Project
+metadata:
+  name: cogarc-tools-platform
+spec:
+  repositories:
+    - name: shell
+      exactName: true
+      visibility: private
+    - name: accounts
+      exactName: true
+      visibility: private
+    - name: orders
+      exactName: true
+      visibility: private
+    - name: catalog
+      exactName: true
+      visibility: private
+    - name: orders-service
+      exactName: true
+      visibility: private
+    - name: foundry
+      exactName: true
+      visibility: private
+    - name: ipds
+      exactName: true
+      visibility: private
+    - name: capability-registry
+      exactName: true
+      visibility: private
+    - name: policy-registry
+      exactName: true
+      visibility: private
+    - name: platform-infrastructure
+      exactName: true
+      visibility: private
+    - name: deployment-registry
+      exactName: true
+      visibility: private
+    - name: platform-bootstrap
+      exactName: true
+      visibility: private
+    - name: cogarc-tools-platform-docs
+      exactName: true
+      visibility: private
